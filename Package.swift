@@ -16,6 +16,7 @@ let package = Package(
             dependencies: ["MicPinCore"],
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
+                .linkedFramework("AudioToolbox"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("ServiceManagement"),
             ]

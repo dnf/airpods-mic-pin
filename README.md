@@ -1,8 +1,9 @@
 # AirPods Mic Pin
 
-A macOS menu-bar app that keeps AirPods (and other Bluetooth headsets) in
-high-quality audio by pinning the system's default **input** device to a
-microphone you choose, normally the Mac's built-in mic.
+A macOS menu-bar app that keeps the system's default audio devices where you
+want them. You give it a priority list for input and one for output; it keeps
+each default on the first device in its list that's connected, and gives every
+device back the last volume you set on it.
 
 ## Why
 
@@ -13,26 +14,13 @@ call and uses more battery. This happens whenever you connect AirPods, because
 macOS makes them the default input as well as the default output.
 
 AirPods Mic Pin watches the default input. When it changes to anything other
-than your chosen ("forced") input and the app isn't paused, it sets it straight
-back. Playback stays on the AirPods in A2DP.
+than the first available device in your input list and the app isn't paused,
+it sets it straight back. Playback stays on the AirPods in A2DP.
 
-## Inspiration
-
-This is a fresh Swift re-implementation of the idea behind
-[AirPods Sound Quality Fixer](https://github.com/milgra/airpodssoundqualityfixer)
-by milgra (Objective-C, Unlicense), which stopped working on recent macOS. No
-code is copied from it. What changed and why:
-
-| Original                                                     | Here                                                       |
-| ------------------------------------------------------------ | ---------------------------------------------------------- |
-| `AudioHardwareGetProperty`, `AudioDeviceGetProperty`, `AudioHardwareSetProperty` (deprecated since 10.6, unreliable now) | `AudioObjectGetPropertyData` / `AudioObjectSetPropertyData` |
-| C callback + `kAudioHardwarePropertyRunLoop` set to NULL     | `AudioObjectAddPropertyListenerBlock` on the main queue    |
-| `kAudioObjectPropertyElementMaster`                          | `kAudioObjectPropertyElementMain`                          |
-| Persists the `AudioDeviceID` (changes across reboots and reconnects; a stale ID means it forces nothing or the wrong device) | Persists the device UID (`kAudioDevicePropertyDeviceUID`) |
-| Default device = name contains "built" (current Macs say "MacBook Pro Microphone") | `kAudioDevicePropertyTransportType == BuiltIn` with input streams |
-| GBLaunchAtLogin (`LSSharedFileList`, removed)                | `SMAppService.mainApp`                                     |
-| Only listens to the default input                            | Also listens to the device list, so the menu stays current and a reconnecting forced device is picked up |
-| No loop guard                                                | Debounce + back-off if something keeps switching it away   |
+The output list solves the opposite problem: when a headset or hearing aids
+disconnect, macOS may move output to a device you can't hear (an audio
+interface with nothing plugged in, say). With a list, it falls through to the
+next device you chose instead.
 
 ## Build
 
@@ -44,6 +32,7 @@ swift build            # debug build
 swift test             # unit tests for the decision logic
 scripts/bundle.sh      # release build -> build/AirPods Mic Pin.app (ad-hoc signed)
 scripts/bundle.sh --install   # ...and copy it to /Applications
+swift scripts/make-icon.swift # regenerate Resources/AppIcon.icns (committed; only needed after editing the drawing)
 ```
 
 ## Run
@@ -58,19 +47,37 @@ device is missing (or no built-in mic exists and none is chosen).
 
 Menu:
 
-- **Status line**: forcing *device*, paused, forced input missing, or backing off.
-- **Pause**: stop forcing (use it when you want the AirPods mic for a call).
-- **Forced input**: every input device; the checked one is forced. Stored by
-  UID, so it survives reboots and reconnects. Defaults to the built-in mic.
-  A chosen device that is disconnected stays checked, marked "not connected";
-  the app does nothing until it returns.
+- **Status lines**: the device each default is pinned to, or paused, nothing
+  connected, not managed, or backing off.
+- **Pause**: stop forcing both (use it when you want the AirPods mic for a call).
+- **Input priority** / **Output priority**: an ordered list per direction. The
+  first device in the list that is connected becomes the default; if it
+  disconnects the app falls through to the next, and moves back up when a
+  higher one returns. The device in use is checked; each entry has a submenu
+  to Move Up, Move Down or Remove, and **Add input/output device** appends any
+  connected device. Entries are stored by UID, so they survive reboots and
+  reconnects, and a disconnected entry stays in the list marked "not
+  connected".
+  - An empty input list means "the built-in mic", the original behaviour.
+  - An empty output list means output is not managed: macOS chooses.
+  - Example: output = hearing aids, then display speakers, so when the hearing
+    aids disconnect macOS can't leave the output on an audio interface with
+    nothing plugged in.
+- **Volume memory** (always on, even when paused): the app remembers the
+  last volume you set on each device, separately for input and output, and
+  puts it back whenever that device becomes the default again, whether the app
+  switched to it, macOS did on connect, or you did. Only devices with a
+  software volume take part (an audio interface with hardware knobs, or a
+  display, usually has none). Changes in the first 2 seconds after a switch
+  are ignored, so a device's start-up level doesn't overwrite your setting.
+  The status line shows the current volume.
 - **Launch at login**: registers the app with `SMAppService`. Install it in
   /Applications first. If macOS asks for approval, the menu offers a link to
   System Settings > General > Login Items.
 - **About**, **Quit**.
 
 **Macs without a built-in mic** (Mac mini, Mac Studio, Mac Pro): there is no
-default, so pick a forced input (for example your USB interface) from the menu.
+default, so add an input (for example your USB interface) to the input list.
 
 ## Logs
 
@@ -82,9 +89,9 @@ log stream --info --predicate 'subsystem == "io.github.dnf.airpods-mic-pin"'
 log show --last 1h --info --predicate 'subsystem == "io.github.dnf.airpods-mic-pin"'
 ```
 
-You'll see the listeners registering, the input devices (name, UID, transport)
-at launch and whenever the list changes, each default-input change, each
-`forced default input: X -> Y`, status changes, and sleep/wake.
+You'll see the listeners registering, the input and output devices (name, UID, transport)
+at launch and whenever the list changes, each default input/output change, each
+`forced default input: X -> Y` (or `output`), remembered and restored volumes, status changes, and sleep/wake.
 
 ## Known limitations
 
