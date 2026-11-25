@@ -346,7 +346,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch loginStatus {
         case .requiresApproval:
             menu.addItem(item("  Needs approval in Login Items settings...", #selector(openLoginItems)))
-        case .notFound:
+        case .notFound where Bundle.main.bundleURL.pathExtension != "app":
+            // macOS also reports .notFound for a bundled app that has simply never
+            // been registered, so only warn when we really aren't running from one.
             menu.addItem(disabled("  (login item not available; run from the .app bundle)"))
         default: break
         }
